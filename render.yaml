@@ -1,0 +1,14 @@
+# https://render.com/docs/deploy-node-express-app
+# This file configures the Render deployment
+
+services:
+  - type: web
+    name: projectflow
+    runtime: node
+    buildCommand: cd server && npm install
+    startCommand: cd server && node server.js
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: JWT_SECRET
+        generateValue: true
