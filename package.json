@@ -1,0 +1,10 @@
+{
+  "name": "projectflow",
+  "version": "1.0.0",
+  "description": "ProjectFlow - Project Tracking System",
+  "scripts": {
+    "install": "cd server && npm install",
+    "start": "cd server && node server.js",
+    "build": "cd server && npm install"
+  }
+}
