@@ -7,7 +7,7 @@ const { authenticateToken, JWT_SECRET } = require('../middleware/auth');
 const router = express.Router();
 
 // POST /api/auth/register
-router.post('/register', (req, res) => {
+router.post('/register', async (req, res) => {
   try {
     const { username, email, password } = req.body;
 
@@ -30,22 +30,26 @@ router.post('/register', (req, res) => {
     }
 
     // Check if user exists
-    const existingUser = db.prepare('SELECT id FROM users WHERE email = ? OR username = ?').get(email, username);
-    if (existingUser) {
+    const existing = await db.query('SELECT id FROM users WHERE email = $1 OR username = $2', [email, username]);
+    if (existing.rows.length > 0) {
       return res.status(409).json({ error: 'Username or email already exists.' });
     }
 
     // Hash password
-    const salt = bcrypt.genSaltSync(12);
-    const hashedPassword = bcrypt.hashSync(password, salt);
+    const salt = await bcrypt.genSalt(12);
+    const hashedPassword = await bcrypt.hash(password, salt);
 
     // Insert user
-    const stmt = db.prepare('INSERT INTO users (username, email, password) VALUES (?, ?, ?)');
-    const result = stmt.run(username, email, hashedPassword);
+    const result = await db.query(
+      'INSERT INTO users (username, email, password) VALUES ($1, $2, $3) RETURNING id',
+      [username, email, hashedPassword]
+    );
+
+    const userId = result.rows[0].id;
 
     // Generate token
     const token = jwt.sign(
-      { id: result.lastInsertRowid, username, email },
+      { id: userId, username, email },
       JWT_SECRET,
       { expiresIn: '7d' }
     );
@@ -53,7 +57,7 @@ router.post('/register', (req, res) => {
     res.status(201).json({
       message: 'User registered successfully.',
       token,
-      user: { id: result.lastInsertRowid, username, email }
+      user: { id: userId, username, email }
     });
   } catch (err) {
     console.error('Register error:', err);
@@ -62,7 +66,7 @@ router.post('/register', (req, res) => {
 });
 
 // POST /api/auth/login
-router.post('/login', (req, res) => {
+router.post('/login', async (req, res) => {
   try {
     const { email, password } = req.body;
 
@@ -71,13 +75,14 @@ router.post('/login', (req, res) => {
     }
 
     // Find user
-    const user = db.prepare('SELECT * FROM users WHERE email = ?').get(email);
+    const result = await db.query('SELECT * FROM users WHERE email = $1', [email]);
+    const user = result.rows[0];
     if (!user) {
       return res.status(401).json({ error: 'Invalid email or password.' });
     }
 
     // Compare password
-    const isMatch = bcrypt.compareSync(password, user.password);
+    const isMatch = await bcrypt.compare(password, user.password);
     if (!isMatch) {
       return res.status(401).json({ error: 'Invalid email or password.' });
     }
@@ -101,9 +106,10 @@ router.post('/login', (req, res) => {
 });
 
 // GET /api/auth/me
-router.get('/me', authenticateToken, (req, res) => {
+router.get('/me', authenticateToken, async (req, res) => {
   try {
-    const user = db.prepare('SELECT id, username, email, created_at FROM users WHERE id = ?').get(req.user.id);
+    const result = await db.query('SELECT id, username, email, created_at FROM users WHERE id = $1', [req.user.id]);
+    const user = result.rows[0];
     if (!user) {
       return res.status(404).json({ error: 'User not found.' });
     }

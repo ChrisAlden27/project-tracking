@@ -8,20 +8,21 @@ const router = express.Router();
 router.use(authenticateToken);
 
 // GET /api/projects/stats — must be before /:id
-router.get('/stats', (req, res) => {
+router.get('/stats', async (req, res) => {
   try {
-    const stats = db.prepare(`
+    const result = await db.query(`
       SELECT 
         COUNT(*) as total,
         SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) as completed,
         SUM(CASE WHEN status = 'incomplete' THEN 1 ELSE 0 END) as incomplete
-      FROM projects WHERE user_id = ?
-    `).get(req.user.id);
+      FROM projects WHERE user_id = $1
+    `, [req.user.id]);
 
+    const stats = result.rows[0];
     res.json({
-      total: stats.total || 0,
-      completed: stats.completed || 0,
-      incomplete: stats.incomplete || 0
+      total: parseInt(stats.total) || 0,
+      completed: parseInt(stats.completed) || 0,
+      incomplete: parseInt(stats.incomplete) || 0
     });
   } catch (err) {
     console.error('Stats error:', err);
@@ -30,21 +31,23 @@ router.get('/stats', (req, res) => {
 });
 
 // GET /api/projects
-router.get('/', (req, res) => {
+router.get('/', async (req, res) => {
   try {
     const { status } = req.query;
-    let query = 'SELECT * FROM projects WHERE user_id = ?';
+    let query = 'SELECT * FROM projects WHERE user_id = $1';
     const params = [req.user.id];
+    let paramIndex = 2;
 
     if (status && ['completed', 'incomplete'].includes(status)) {
-      query += ' AND status = ?';
+      query += ` AND status = $${paramIndex}`;
       params.push(status);
+      paramIndex++;
     }
 
     query += ' ORDER BY updated_at DESC';
 
-    const projects = db.prepare(query).all(...params);
-    res.json({ projects });
+    const result = await db.query(query, params);
+    res.json({ projects: result.rows });
   } catch (err) {
     console.error('Get projects error:', err);
     res.status(500).json({ error: 'Internal server error.' });
@@ -52,7 +55,7 @@ router.get('/', (req, res) => {
 });
 
 // POST /api/projects
-router.post('/', (req, res) => {
+router.post('/', async (req, res) => {
   try {
     const { name, description } = req.body;
 
@@ -60,14 +63,12 @@ router.post('/', (req, res) => {
       return res.status(400).json({ error: 'Project name is required.' });
     }
 
-    const stmt = db.prepare(
-      'INSERT INTO projects (user_id, name, description) VALUES (?, ?, ?)'
+    const result = await db.query(
+      'INSERT INTO projects (user_id, name, description) VALUES ($1, $2, $3) RETURNING *',
+      [req.user.id, name.trim(), description || '']
     );
-    const result = stmt.run(req.user.id, name.trim(), description || '');
 
-    const project = db.prepare('SELECT * FROM projects WHERE id = ?').get(result.lastInsertRowid);
-
-    res.status(201).json({ message: 'Project created.', project });
+    res.status(201).json({ message: 'Project created.', project: result.rows[0] });
   } catch (err) {
     console.error('Create project error:', err);
     res.status(500).json({ error: 'Internal server error.' });
@@ -75,13 +76,14 @@ router.post('/', (req, res) => {
 });
 
 // PUT /api/projects/:id
-router.put('/:id', (req, res) => {
+router.put('/:id', async (req, res) => {
   try {
     const { id } = req.params;
     const { name, description, status } = req.body;
 
     // Check ownership
-    const existing = db.prepare('SELECT * FROM projects WHERE id = ? AND user_id = ?').get(id, req.user.id);
+    const existingResult = await db.query('SELECT * FROM projects WHERE id = $1 AND user_id = $2', [id, req.user.id]);
+    const existing = existingResult.rows[0];
     if (!existing) {
       return res.status(404).json({ error: 'Project not found.' });
     }
@@ -98,12 +100,12 @@ router.put('/:id', (req, res) => {
       return res.status(400).json({ error: 'Project name cannot be empty.' });
     }
 
-    db.prepare(
-      'UPDATE projects SET name = ?, description = ?, status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND user_id = ?'
-    ).run(updatedName, updatedDesc, updatedStatus, id, req.user.id);
+    const result = await db.query(
+      'UPDATE projects SET name = $1, description = $2, status = $3, updated_at = CURRENT_TIMESTAMP WHERE id = $4 AND user_id = $5 RETURNING *',
+      [updatedName, updatedDesc, updatedStatus, id, req.user.id]
+    );
 
-    const project = db.prepare('SELECT * FROM projects WHERE id = ?').get(id);
-    res.json({ message: 'Project updated.', project });
+    res.json({ message: 'Project updated.', project: result.rows[0] });
   } catch (err) {
     console.error('Update project error:', err);
     res.status(500).json({ error: 'Internal server error.' });
@@ -111,16 +113,16 @@ router.put('/:id', (req, res) => {
 });
 
 // DELETE /api/projects/:id
-router.delete('/:id', (req, res) => {
+router.delete('/:id', async (req, res) => {
   try {
     const { id } = req.params;
 
-    const existing = db.prepare('SELECT * FROM projects WHERE id = ? AND user_id = ?').get(id, req.user.id);
-    if (!existing) {
+    const existingResult = await db.query('SELECT * FROM projects WHERE id = $1 AND user_id = $2', [id, req.user.id]);
+    if (existingResult.rows.length === 0) {
       return res.status(404).json({ error: 'Project not found.' });
     }
 
-    db.prepare('DELETE FROM projects WHERE id = ? AND user_id = ?').run(id, req.user.id);
+    await db.query('DELETE FROM projects WHERE id = $1 AND user_id = $2', [id, req.user.id]);
     res.json({ message: 'Project deleted.' });
   } catch (err) {
     console.error('Delete project error:', err);
