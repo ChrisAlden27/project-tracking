@@ -33,10 +33,13 @@ async function initDB() {
   } catch (err) {
     console.error('Database init error:', err);
   } finally {
-    client.release();
+    if (client) client.release();
   }
 }
 
-initDB();
+// Log connection attempt
+console.log(`🔌 Attempting to connect to database... (SSL: ${process.env.NODE_ENV === 'production'})`);
+
+initDB().catch(err => console.error('Failed to initialize DB:', err));
 
 module.exports = pool;

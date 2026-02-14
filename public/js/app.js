@@ -138,7 +138,17 @@ const App = (() => {
       headers: { ...headers, ...options.headers },
     });
 
-    const data = await res.json();
+    let data;
+    try {
+      const text = await res.text();
+      try {
+        data = JSON.parse(text);
+      } catch {
+        throw new Error(text.substring(0, 100)); // Return first 100 chars of HTML/Text error
+      }
+    } catch (e) {
+      throw new Error('Server returned invalid response: ' + e.message);
+    }
 
     if (!res.ok) {
       throw new Error(data.error || 'Something went wrong.');
